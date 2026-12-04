@@ -1,5 +1,5 @@
 /* 心理老师工作台 · Service Worker（离线缓存 + 通知） */
-var CACHE = 'psy-wb-v2';
+var CACHE = 'psy-wb-v3';
 var FILES = ['./', './index.html', './styles.css', './app.js', './vendor/xlsx.full.min.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', function (e) {
