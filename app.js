@@ -35,6 +35,32 @@ function getPeriods(grade) {
   if (!p || typeof p !== 'object') p = defaultPeriods();
   return p[grade] || p['初一'] || [];
 }
+function normalizeArchives() {
+  S.cases.forEach(function (c, i) {
+    if (!c.code) c.code = 'STU-' + pad3(i + 1);
+    if (!c.guardian) c.guardian = '';
+    if (!c.base) c.base = '';
+    if (!c.evaluation) c.evaluation = '';
+    if (!c.careLevel) c.careLevel = '一般关注';
+    if (!c.riskLevel) c.riskLevel = '低';
+    if (!c.closed) c.closed = '未结案';
+    if (!Array.isArray(c.tags)) c.tags = [];
+    if (!c.createdAt) c.createdAt = Date.now();
+  });
+  S.appointments.forEach(function (a) {
+    if (!a.type) a.type = '个体咨询';
+    if (!a.status) a.status = '待确认';
+  });
+}
+function pad3(n) { return n < 10 ? '00' + n : n < 100 ? '0' + n : '' + n; }
+function nextCode(list, prefix) {
+  var max = 0;
+  list.forEach(function (x) {
+    var m = String(x.code || '').match(/(\d+)$/);
+    if (m) max = Math.max(max, +m[1]);
+  });
+  return prefix + '-' + pad3(max + 1);
+}
 function normalizePeriods() {
   if (!S.settings.periods || typeof S.settings.periods !== 'object') S.settings.periods = defaultPeriods();
   ['初一', '初二'].forEach(function (g) {
@@ -77,6 +103,10 @@ var FOLLOW_TYPES = [
   { key: 'once', name: '一次性', icon: '✓', desc: '单次处理' }
 ];
 var THOUGHT_CATS = ['心理课', '团辅', '个案', '个人思考', '其他'];
+var CARE_LEVELS = ['一般关注', '定期关注', '持续关注', '超期关注'];
+var RISK_LEVELS = ['低', '中', '高'];
+var APPOINT_TYPES = ['个体咨询', '家长沟通', '复诊', '班级辅导', '转介面谈', '其他'];
+var APPOINT_STATUS = ['待确认', '已确认', '已完成', '已取消'];
 
 /* ---------- 工具 ---------- */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -93,6 +123,16 @@ function diffDays(a, b) { return Math.round((parseDate(a) - parseDate(b)) / 8640
 function todayStr() { return dateStr(new Date()); }
 function nowMin() { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
 function timeToMin(t) { var p = String(t || '0:0').split(':'); return (+p[0]) * 60 + (+p[1]); }
+/* 兼容时间戳 / "2026-12-05 10:00" / "2026-12-05" 三种时间写法 */
+function toTs(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  var s = String(v || '').trim();
+  if (!s) return 0;
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)).getTime();
+  var n = Number(s);
+  return isFinite(n) && n ? n : 0;
+}
 function fmtTime(ts) {
   var d = new Date(ts || 0);
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -146,7 +186,7 @@ function defaultState() {
       periods: defaultPeriods(),
       syncCode: '', deviceId: uid()
     },
-    courses: [], overrides: [], cases: [], crisis: [],
+    courses: [], overrides: [], cases: [], crisis: [], appointments: [],
     library: [], thoughts: [], logs: []
   };
 }
@@ -162,9 +202,10 @@ function load() {
   for (var k in d.settings) if (S.settings[k] === undefined) S.settings[k] = d.settings[k];
   if (migrateOldBrand) { S.settings.brandName = '心理老师的工作台'; S.settings.brandMigrated = true; }
   normalizePeriods();
-  ['courses', 'overrides', 'cases', 'crisis', 'library', 'thoughts', 'logs'].forEach(function (k) {
+  ['courses', 'overrides', 'cases', 'crisis', 'appointments', 'library', 'thoughts', 'logs'].forEach(function (k) {
     if (!Array.isArray(S[k])) S[k] = [];
   });
+  normalizeArchives();
   if (S.settings.maskNames === undefined) S.settings.maskNames = false;
   S.cases.forEach(function (c) {
     if (!c.followType) c.followType = 'short';
@@ -227,14 +268,21 @@ function buildSchedule() {
    ========================================================= */
 var currentView = 'dashboard';
 var VIEW_INFO = {
-  dashboard: ['今日总览', '把握今天，从容安排'],
+  dashboard: ['今日总览', '心理健康课程、学生关怀、咨询记录与家校协同，一站管理'],
+  students: ['学生档案', '一人一档，点击姓名可查看该学生的全部关联记录'],
+  appointments: ['预约安排', '个体咨询、家长沟通与班级辅导的时段安排'],
+  records: ['咨询记录', '所有学生的辅导记录汇总，按时间倒序'],
+  keycare: ['重点关怀', '按关怀级别与下次跟进排序，优先看见最需要的学生'],
+  followup: ['跟进提醒', '待跟进与逾期名单，一件一件落实'],
   schedule: ['课程表', '固定课程按单双周自动重复，改期取消全程留痕'],
+  referral: ['转介进度', '跟进转介的每一步，确保闭环'],
+  analytics: ['数据看盘', '关怀等级分布、跟进趋势与工作量一目了然'],
   cases: ['个案与记录', '真实姓名可显示 · 拖到不同跟进类型 · 三段式辅导记录'],
   crisis: ['危机留痕', '三级流程逐步填写，提交后锁死，时间操作人自动留痕'],
+  library: ['资源库', '理论 · 技术 · 督导 · 反思，带标签归档'],
   thoughts: ['我的想法', '心理课 · 团辅 · 个案 · 个人思考，随手记下来'],
-  library: ['成长资料库', '理论 · 技术 · 督导 · 反思，带标签归档'],
   mobile: ['手机伴侣', '同一 WiFi 扫码配对，看安排、勾待办、随手记'],
-  settings: ['设置', '学期、提醒与数据管理']
+  settings: ['权限设置', '学期、节次、提醒与数据管理']
 };
 function render() {
   var info = VIEW_INFO[currentView] || VIEW_INFO.dashboard, t = new Date();
@@ -244,7 +292,14 @@ function render() {
   var html = '';
   switch (currentView) {
     case 'dashboard': html = viewDashboard(); break;
+    case 'students': html = viewStudents(); break;
+    case 'appointments': html = viewAppointments(); break;
+    case 'records': html = viewRecords(); break;
+    case 'keycare': html = viewKeycare(); break;
+    case 'followup': html = viewFollowup(); break;
     case 'schedule': html = viewSchedule(); break;
+    case 'referral': html = viewReferral(); break;
+    case 'analytics': html = viewAnalytics(); break;
     case 'cases': html = viewCases(); break;
     case 'crisis': html = viewCrisis(); break;
     case 'thoughts': html = viewThoughts(); break;
@@ -269,6 +324,9 @@ function renderBadge() {
   var b = $('navCaseBadge'); if (b) { b.textContent = n; b.classList.toggle('hide', !n); }
   var cn = S.crisis.filter(function (c) { return !c.locked; }).length;
   var cb = $('navCrisisBadge'); if (cb) { cb.textContent = cn; cb.classList.toggle('hide', !cn); }
+  var t = todayStr();
+  var fn = S.cases.filter(function (c) { return c.status !== 'done' && c.due && c.due <= t; }).length;
+  var fb = $('navFollowBadge'); if (fb) { fb.textContent = fn; fb.classList.toggle('hide', !fn); }
 }
 function renderPrivacyBtn() {
   var b = $('privacyBtn'); if (!b) return;
@@ -387,9 +445,21 @@ function viewDashboard() {
     (inTerm ? (isOdd ? '单周 · 初一' : '双周 · 初二') : '学期外') + '</span></div></div>';
   h += '<div class="stat-grid">';
   h += stat('c1', sched.filter(function (x) { return x.status !== 'cancelled'; }).length, '今日课程', '📅');
-  h += stat('c2', active.length, '待跟进个案', '👤');
-  h += stat('c3', openCrisis, '未完成危机留痕', '🚨');
-  h += stat('c4', doneToday, '今日完成', '✅');
+  h += stat('c2', active.length, '在校学生', '👤');
+  h += stat('c3', S.cases.reduce(function (n, c) { return n + (c.records || []).length; }, 0), '咨询记录', '📝');
+  h += stat('c4', due.length, '今日待跟进', '⏰');
+  h += '</div>';
+  h += '<div class="grid cols-4" style="margin-bottom:18px">';
+  var lvCount = function (lv) { return active.filter(function (c) { return (c.careLevel || '一般关注') === lv; }).length; };
+  h += '<div class="soft-card pink"><div class="sc-icon">💗</div><div class="sc-label">持续关注</div><div class="sc-num">' + lvCount('持续关注') + ' <small>人</small></div>' +
+    '<div class="sc-foot">按下次跟进优先</div><div class="sc-bar"><i></i><i></i><i></i><i></i></div></div>';
+  h += '<div class="soft-card peach"><div class="sc-icon">🔄</div><div class="sc-label">定期跟进</div><div class="sc-num">' + lvCount('定期关注') + ' <small>人</small></div>' +
+    '<div class="sc-foot">每月自动排下次</div><div class="sc-bar"><i></i><i></i><i></i><i></i></div></div>';
+  h += '<div class="soft-card cream"><div class="sc-icon">⏰</div><div class="sc-label">今日待跟进</div><div class="sc-num">' + due.length + ' <small>项</small></div>' +
+    '<div class="sc-foot">已到期</div><div class="sc-bar"><i></i><i></i><i></i><i></i></div></div>';
+  var overdue = active.filter(function (c) { return c.due && c.due < t; }).length;
+  h += '<div class="soft-card sage"><div class="sc-icon">!</div><div class="sc-label">逾期跟进</div><div class="sc-num">' + overdue + ' <small>项</small></div>' +
+    '<div class="sc-foot">需要尽快处理</div><div class="sc-bar"><i></i><i></i><i></i><i></i></div></div>';
   h += '</div>';
 
   h += '<div class="grid cols-2">';
@@ -408,18 +478,21 @@ function viewDashboard() {
   }
   h += '</div>';
 
-  h += '<div class="card taped"><div class="card-head"><h2>📝 待跟进个案</h2><button class="btn sm" data-act="go" data-v="cases">全部个案 →</button></div>';
-  var show = active.slice().sort(function (a, b) { return (a.due || '9999').localeCompare(b.due || '9999'); }).slice(0, 6);
-  if (!show.length) h += empty('暂无待跟进个案', '✨');
-  else show.forEach(function (c) {
-    var overdue = c.due && c.due < t;
-    h += '<div class="case-item"><button class="case-check" data-act="case-toggle" data-id="' + c.id + '" title="标记完成">✓</button>' +
-      '<div class="case-body"><div class="case-title">' + esc(displayName(c)) +
-      ' <span class="tag ' + (overdue ? 'rose' : followInfo(c.followType).key === 'monthly' ? 'purple' : 'green') + '">' +
-      (overdue ? '已到期' : followInfo(c.followType).desc) + '</span></div>' +
-      '<div class="case-meta">' + esc(c.grade || '') + ' ' + esc(c.cls || '') + (c.due ? ' · 跟进 ' + esc(c.due) : '') + '</div>' +
-      (c.note ? '<div class="case-note">' + esc(prettyNote(c.note, 60)) + '</div>' : '') + '</div></div>';
-  });
+  h += '<div class="card taped"><div class="card-head"><h2>💗 重点关怀学生列表</h2><button class="btn sm" data-act="go" data-v="keycare">全部名单 →</button></div>';
+  var show = active.filter(function (c) { return c.careLevel === '持续关注' || c.careLevel === '超期关注'; })
+    .sort(function (a, b) { return (a.due || '9999').localeCompare(b.due || '9999'); }).slice(0, 6);
+  if (!show.length) h += empty('暂无重点关怀学生，可在档案里设置关怀级别。', '💗');
+  else {
+    h += '<div class="table-wrap"><table class="data-table"><thead><tr><th>编号</th><th>班级</th><th>关怀级别</th><th>最近记录</th><th>下次跟进</th><th>负责人</th></tr></thead><tbody>';
+    show.forEach(function (c) {
+      var recs = (c.records || []).slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+      h += '<tr><td class="code">' + esc(c.code || '') + '</td><td>' + esc((c.grade || '') + (c.cls || '')) + '</td>' +
+        '<td>' + careTag(c.careLevel) + '</td>' +
+        '<td class="tiny">' + esc(recs[0] ? prettyNote(recs[0].p1 || recs[0].p2 || '已记录', 22) : '—') + '</td>' +
+        '<td class="tiny">' + esc(c.due || '—') + '</td><td>' + esc(c.owner || S.settings.teacher || '本人') + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+  }
   h += '</div></div>';
 
   h += '<div class="card taped rose"><div class="card-head"><h2>🕘 最近留痕</h2><span class="sub">改期 / 取消 / 危机流程</span></div>';
@@ -644,6 +717,345 @@ function renderCaseModal(c) {
     '<button class="primary-btn" data-act="modal-cancel">关闭</button>';
   $('modal').classList.add('wide');
   bindDynamic();
+}
+
+/* =========================================================
+   学生档案 / 预约安排 / 重点关怀 / 跟进提醒 / 数据看盘
+   ========================================================= */
+function careTag(level) {
+  var cls = level === '超期关注' ? 'rose' : level === '持续关注' ? 'caramel' : level === '定期关注' ? 'green' : 'teal';
+  return '<span class="tag ' + cls + '">' + esc(level) + '</span>';
+}
+function riskTag(level) {
+  var cls = level === '高' ? 'rose' : level === '中' ? 'gold' : 'green';
+  return '<span class="tag ' + cls + '">' + esc(level) + '</span>';
+}
+var studentQ = '', studentCare = '全部';
+/* ---------- 学生名单批量导入 ---------- */
+function rowsToStudents(rows) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  var norm = function (s) { return String(s || '').replace(/[\s_\-（）()]/g, '').toLowerCase(); };
+  var defs = {
+    realName: ['真实姓名', '姓名', '学生姓名', '学生', 'name'],
+    alias: ['化名', '别名', 'alias'],
+    grade: ['年级', 'grade'],
+    cls: ['班级', '班别', '班', 'class'],
+    guardian: ['监护人', '家长', '联系人', 'guardian'],
+    phone: ['联系电话', '联系方式', '电话', '手机', 'phone'],
+    base: ['基础情况', '基本情况', '情况说明', '备注', '说明', 'base'],
+    careLevel: ['关怀级别', '关注级别', 'carelevel'],
+    riskLevel: ['风险等级', '风险', 'risklevel'],
+    due: ['下次跟进', '跟进日期', '随访日期', 'due']
+  };
+  var headers = rows[0].map(norm);
+  var allAlias = [];
+  Object.keys(defs).forEach(function (k) { allAlias = allAlias.concat(defs[k]); });
+  var hasHeader = headers.some(function (h) {
+    return allAlias.some(function (a) { return h.indexOf(a) >= 0; });
+  });
+  var idx = { realName: 0, alias: -1, grade: 1, cls: 2, guardian: 3, phone: -1, base: 4, careLevel: -1, riskLevel: -1, due: -1 };
+  if (hasHeader) {
+    Object.keys(defs).forEach(function (k) {
+      idx[k] = -1;
+      headers.forEach(function (h, i) {
+        if (idx[k] < 0 && defs[k].some(function (a) { return h.indexOf(a) >= 0; })) idx[k] = i;
+      });
+    });
+  }
+  var get = function (r, i) { return i >= 0 && i < r.length ? String(r[i] || '').trim() : ''; };
+  var out = [];
+  for (var i = hasHeader ? 1 : 0; i < rows.length; i++) {
+    var r = rows[i] || [];
+    var realName = get(r, idx.realName), alias = get(r, idx.alias);
+    if (!realName && !alias) continue;
+    var care = get(r, idx.careLevel), risk = get(r, idx.riskLevel);
+    out.push({
+      id: uid(), realName: realName, name: alias || realName,
+      grade: get(r, idx.grade), cls: get(r, idx.cls),
+      guardian: get(r, idx.guardian), phone: get(r, idx.phone),
+      base: get(r, idx.base), note: get(r, idx.base),
+      careLevel: CARE_LEVELS.indexOf(care) >= 0 ? care : '一般关注',
+      riskLevel: RISK_LEVELS.indexOf(risk) >= 0 ? risk : '低',
+      due: get(r, idx.due), status: 'active', followType: 'short',
+      closed: '未结案', tags: [], records: [], completions: [], createdAt: Date.now()
+    });
+  }
+  return out;
+}
+function applyStudentRows(rows, sourceName) {
+  var list = rowsToStudents(rows);
+  if (!list.length) { toast('没有识别到学生，请使用模板或检查表头', 'err'); return; }
+  confirmDo('导入学生名单',
+    '从「' + sourceName + '」识别到 ' + list.length + ' 名学生。将合并到现有档案（同名同班更新，其余追加）。确定继续吗？', function () {
+      var added = 0, updated = 0;
+      list.forEach(function (s) {
+        var old = S.cases.filter(function (c) {
+          return (c.realName || c.name) === s.realName && (c.cls || '') === s.cls;
+        })[0];
+        if (old) {
+          ['name', 'grade', 'cls', 'guardian', 'phone', 'base', 'note', 'careLevel', 'riskLevel', 'due'].forEach(function (k) {
+            if (s[k]) old[k] = s[k];
+          });
+          updated++;
+        } else { S.cases.unshift(s); added++; }
+      });
+      normalizeArchives();
+      addLog('settings', '导入学生名单：' + sourceName + '，新增 ' + added + ' 人，更新 ' + updated + ' 人');
+      save(); render();
+      toast('已导入 ' + list.length + ' 人（新增 ' + added + '，更新 ' + updated + '）', 'ok');
+    });
+}
+function downloadStudentTemplate() {
+  var csv = '\ufeff姓名,化名,年级,班级,监护人,联系电话,基础情况,关怀级别,风险等级,下次跟进\n' +
+    '张小明,,初一,3班,张女士,13800000000,近期情绪低落,定期关注,低,2026-12-20\n';
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = '学生名单导入模板.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  toast('模板已下载', 'ok');
+}
+function importStudentsExcel(e) {
+  var f = e.target.files && e.target.files[0]; if (!f) return;
+  var fname = f.name || '', lower = fname.toLowerCase();
+  var finish = function (rows) { applyStudentRows(rows, fname); };
+  if (/\.csv$/.test(lower)) {
+    var r = new FileReader();
+    r.onload = function () {
+      var text = String(r.result || '').replace(/^\ufeff/, '');
+      var first = text.split(/\r?\n/)[0] || '';
+      var delim = first.split('\t').length > first.split(',').length ? '\t' : ',';
+      finish(parseDelimited(text, delim));
+    };
+    r.onerror = function () { toast('CSV 读取失败', 'err'); };
+    r.readAsText(f, 'UTF-8');
+  } else {
+    if (typeof XLSX === 'undefined') { toast('Excel 解析组件未加载，请另存为 CSV 后导入', 'err'); return; }
+    var r2 = new FileReader();
+    r2.onload = function () {
+      try {
+        var wb = XLSX.read(new Uint8Array(r2.result), { type: 'array' });
+        var ws = wb.Sheets[wb.SheetNames[0]];
+        finish(XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' }));
+      } catch (err) { toast('Excel 读取失败：' + err.message, 'err'); }
+    };
+    r2.onerror = function () { toast('Excel 读取失败', 'err'); };
+    r2.readAsArrayBuffer(f);
+  }
+  e.target.value = '';
+}
+
+function viewStudents() {
+  var t = todayStr();
+  var list = S.cases.filter(function (c) {
+    if (studentCare !== '全部' && c.careLevel !== studentCare) return false;
+    if (studentQ) {
+      var q = studentQ.toLowerCase();
+      return [c.code, displayName(c), c.realName, c.grade, c.cls, c.guardian, (c.tags || []).join(' ')]
+        .some(function (x) { return String(x || '').toLowerCase().indexOf(q) >= 0; });
+    }
+    return true;
+  });
+  list.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+  var h = '<div class="card taped green"><div class="card-head"><h2>👤 学生档案</h2>' +
+    '<div class="row"><button class="btn sm" data-act="download-student-template">下载模板</button>' +
+    '<button class="btn sm" data-act="import-students">批量导入名单</button>' +
+    '<button class="primary-btn" data-act="add-case">＋ 新增记录</button></div></div>' +
+    '<input type="file" id="studentExcelFile" accept=".xlsx,.xls,.csv" style="display:none">';
+  h += '<div class="row" style="margin-bottom:14px"><input id="studentSearch" placeholder="搜索本校记录…" value="' + esc(studentQ) + '" style="flex:1;min-width:180px;padding:9px 12px;border:1px solid var(--line2);border-radius:10px">' +
+    '<select id="studentCareSel" style="padding:9px 12px;border:1px solid var(--line2);border-radius:10px">';
+  ['全部'].concat(CARE_LEVELS).forEach(function (lv) {
+    h += '<option value="' + lv + '"' + (studentCare === lv ? ' selected' : '') + '>关怀级别：' + lv + '</option>';
+  });
+  h += '</select><button class="btn sm" data-act="go" data-v="cases">看板视图 →</button></div>';
+  if (!list.length) h += empty('还没有学生档案，点「新增记录」开始建档。', '👤');
+  else {
+    h += '<div class="table-wrap"><table class="data-table"><thead><tr>' +
+      '<th>编号</th><th>姓名</th><th>班级</th><th>监护人</th><th>建档时间</th><th>基础情况</th><th>关怀级别</th><th>风险等级</th><th>下次跟进</th><th></th></tr></thead><tbody>';
+    list.forEach(function (c) {
+      var overdue = c.due && c.due < t && c.status !== 'done';
+      h += '<tr class="' + (c.careLevel === '超期关注' || overdue ? 'row-key' : '') + '">' +
+        '<td class="code">' + esc(c.code || '') + '</td>' +
+        '<td><button class="btn sm" data-act="open-case" data-id="' + c.id + '" style="font-weight:700;padding:3px 6px">' + esc(displayName(c)) + '</button></td>' +
+        '<td>' + esc((c.grade || '') + (c.cls || '')) + '</td>' +
+        '<td>' + esc(c.guardian || '—') + '</td>' +
+        '<td class="tiny">' + esc(dateStr(new Date(c.createdAt || Date.now()))) + '</td>' +
+        '<td class="tiny">' + esc(prettyNote(c.base || c.note || '—', 16)) + '</td>' +
+        '<td>' + careTag(c.careLevel || '一般关注') + '</td>' +
+        '<td>' + riskTag(c.riskLevel || '低') + '</td>' +
+        '<td class="tiny">' + esc(c.due || '—') + '</td>' +
+        '<td><button class="btn sm" data-act="edit-case-quick" data-id="' + c.id + '">编辑</button></td></tr>';
+    });
+    h += '</tbody></table></div><div class="table-foot">共 ' + list.length + ' 条记录</div>';
+  }
+  return h + '</div>';
+}
+var appointQ = '', appointType = '全部', appointStatus = '全部', appointMode = 'table';
+function viewAppointments() {
+  var list = S.appointments.filter(function (a) {
+    if (appointType !== '全部' && a.type !== appointType) return false;
+    if (appointStatus !== '全部' && a.status !== appointStatus) return false;
+    if (appointQ && String(a.note || a.studentName || '').toLowerCase().indexOf(appointQ.toLowerCase()) < 0) return false;
+    return true;
+  });
+  list.sort(function (a, b) { return (b.at || '').localeCompare(a.at || ''); });
+  var h = '<div class="card taped"><div class="card-head"><h2>📅 预约安排</h2>' +
+    '<div class="row"><button class="pill ' + (appointMode === 'table' ? 'active' : '') + '" data-act="appoint-mode" data-m="table">表格</button>' +
+    '<button class="pill ' + (appointMode === 'calendar' ? 'active' : '') + '" data-act="appoint-mode" data-m="calendar">日历视图</button>' +
+    '<button class="primary-btn" data-act="add-appoint">＋ 新增记录</button></div></div>';
+  h += '<div class="row" style="margin-bottom:14px"><input id="appointSearch" placeholder="搜索本校记录…" value="' + esc(appointQ) + '" style="flex:1;min-width:160px;padding:9px 12px;border:1px solid var(--line2);border-radius:10px">' +
+    '<select id="appointTypeSel" style="padding:9px 12px;border:1px solid var(--line2);border-radius:10px"><option>全部</option>' +
+    APPOINT_TYPES.map(function (x) { return '<option' + (appointType === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
+    '<select id="appointStatusSel" style="padding:9px 12px;border:1px solid var(--line2);border-radius:10px"><option>全部</option>' +
+    APPOINT_STATUS.map(function (x) { return '<option' + (appointStatus === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>';
+  if (!list.length) h += empty('暂无预约记录。', '📅');
+  else if (appointMode === 'table') {
+    h += '<div class="table-wrap"><table class="data-table"><thead><tr><th>编号</th><th>学生</th><th>预约时段</th><th>预约类型</th><th>状态</th><th>备注</th><th></th></tr></thead><tbody>';
+    list.forEach(function (a) {
+      var stCls = a.status === '已完成' ? 'green' : a.status === '已确认' ? 'teal' : a.status === '已取消' ? '' : 'gold';
+      h += '<tr><td class="code">' + esc(a.code || '') + '</td><td>' + esc(a.studentName || '') + '</td>' +
+        '<td>' + esc(a.at || '') + '</td><td>' + esc(a.type) + '</td>' +
+        '<td><span class="tag ' + stCls + '">' + esc(a.status) + '</span></td>' +
+        '<td class="tiny">' + esc(prettyNote(a.note || '—', 20)) + '</td>' +
+        '<td><button class="btn sm" data-act="edit-appoint" data-id="' + a.id + '">编辑</button> ' +
+        '<button class="btn sm danger" data-act="del-appoint" data-id="' + a.id + '">删</button></td></tr>';
+    });
+    h += '</tbody></table></div><div class="table-foot">共 ' + list.length + ' 条记录</div>';
+  } else {
+    var byDate = {};
+    list.forEach(function (a) { var d = (a.at || '').slice(0, 10); (byDate[d] = byDate[d] || []).push(a); });
+    h += '<div class="grid cols-3">';
+    Object.keys(byDate).sort().reverse().forEach(function (d) {
+      h += '<div class="card" style="padding:14px"><b>' + esc(d) + '</b>';
+      byDate[d].forEach(function (a) {
+        h += '<div class="list-row" style="padding:9px 0"><div class="lr-main"><div class="t">' + esc(a.studentName) + '</div>' +
+          '<div class="s">' + esc((a.at || '').slice(11)) + ' · ' + esc(a.type) + '</div></div></div>';
+      });
+      h += '</div>';
+    });
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+function viewRecords() {
+  var all = [];
+  S.cases.forEach(function (c) {
+    (c.records || []).forEach(function (r) {
+      all.push({ at: toTs(r.at), name: displayName(c), cid: c.id, r: r });
+    });
+  });
+  all.sort(function (a, b) { return b.at - a.at; });
+  var h = '<div class="card taped green"><div class="card-head"><h2>📝 咨询记录</h2><span class="sub">共 ' + all.length + ' 条</span></div>';
+  if (!all.length) h += empty('还没有辅导记录。到学生档案里点姓名即可写记录。', '📝');
+  else all.slice(0, 60).forEach(function (x) {
+    h += '<div class="rec-card"><h4>' + esc(x.name) + ' · ' + esc(fmtTime(x.at)) + '</h4>' +
+      '<div class="rec-part"><b>① 现状与诉求</b><p>' + esc(x.r.p1 || '—') + '</p></div>' +
+      '<div class="rec-part"><b>② 过程与观察</b><p>' + esc(x.r.p2 || '—') + '</p></div>' +
+      '<div class="rec-part"><b>③ 评估与计划</b><p>' + esc(x.r.p3 || '—') + '</p></div>' +
+      '<button class="btn sm" data-act="open-case" data-id="' + x.cid + '">打开档案 →</button></div>';
+  });
+  return h + '</div>';
+}
+function viewKeycare() {
+  var t = todayStr();
+  var list = S.cases.filter(function (c) { return c.status !== 'done' && (c.careLevel === '持续关注' || c.careLevel === '超期关注'); });
+  list.sort(function (a, b) { return (a.due || '9999').localeCompare(b.due || '9999'); });
+  var h = '<div class="card taped rose"><div class="card-head"><h2>💗 重点关怀学生列表</h2><span class="sub">共 ' + list.length + ' 人 · 按下次跟进排序</span></div>';
+  if (!list.length) h += empty('暂无重点关怀学生。可在档案信息里设置关怀级别。', '💗');
+  else {
+    h += '<div class="table-wrap"><table class="data-table"><thead><tr><th>编号</th><th>班级</th><th>关怀级别</th><th>最近记录</th><th>下次跟进</th><th>负责人</th><th></th></tr></thead><tbody>';
+    list.forEach(function (c) {
+      var recs = (c.records || []).slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+      var latest = recs[0];
+      h += '<tr><td class="code">' + esc(c.code || '') + '</td><td>' + esc((c.grade || '') + (c.cls || '')) + '</td>' +
+        '<td>' + careTag(c.careLevel) + '</td>' +
+        '<td class="tiny">' + esc(latest ? prettyNote(latest.p1 || latest.p2 || '已记录', 28) : '—') + '</td>' +
+        '<td class="tiny">' + esc(c.due || '—') + '</td><td>' + esc(c.owner || S.settings.teacher || '本人') + '</td>' +
+        '<td><button class="btn sm" data-act="open-case" data-id="' + c.id + '">档案</button></td></tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+  return h + '</div>';
+}
+function viewFollowup() {
+  var t = todayStr();
+  var due = S.cases.filter(function (c) { return c.status !== 'done' && c.due && c.due <= t; })
+    .sort(function (a, b) { return a.due.localeCompare(b.due); });
+  var soon = S.cases.filter(function (c) { return c.status !== 'done' && c.due && c.due > t; })
+    .sort(function (a, b) { return a.due.localeCompare(b.due); }).slice(0, 20);
+  var h = '<div class="notice"><span class="ni">⏰</span><div><b>' + due.length + '</b> 项已到期待跟进，<b>' + soon.length + '</b> 项即将到期。完成个案后可在「个案与记录」里标记。</div></div>';
+  h += '<div class="card"><div class="card-head"><h2>🔴 已到期 / 逾期</h2></div>';
+  if (!due.length) h += empty('没有逾期项，做得很好。', '✅');
+  else due.forEach(function (c) {
+    h += '<div class="list-row"><div class="lr-date"><b>' + esc(c.due.slice(8)) + '</b><span>到期</span></div>' +
+      '<div class="lr-main"><div class="t">' + esc(displayName(c)) + ' ' + careTag(c.careLevel) + '</div>' +
+      '<div class="s">' + esc((c.grade || '') + (c.cls || '')) + (c.note ? ' · ' + esc(prettyNote(c.note, 30)) : '') + '</div></div>' +
+      '<div class="lr-actions"><button class="btn sm" data-act="open-case" data-id="' + c.id + '">档案</button>' +
+      '<button class="btn sm" data-act="case-toggle" data-id="' + c.id + '">完成</button></div></div>';
+  });
+  h += '</div><div class="card"><div class="card-head"><h2>🟡 即将到期</h2></div>';
+  if (!soon.length) h += empty('暂无近期跟进安排。', '🍃');
+  else soon.forEach(function (c) {
+    h += '<div class="list-row"><div class="lr-date"><b>' + esc(c.due.slice(8)) + '</b><span>' + diffDays(c.due, t) + ' 天后</span></div>' +
+      '<div class="lr-main"><div class="t">' + esc(displayName(c)) + '</div><div class="s">' + esc((c.grade || '') + (c.cls || '')) + '</div></div>' +
+      '<div class="lr-actions"><button class="btn sm" data-act="open-case" data-id="' + c.id + '">档案</button></div></div>';
+  });
+  return h + '</div>';
+}
+function viewReferral() {
+  var list = S.cases.filter(function (c) { return /转介/.test((c.tag || '') + (c.tags || []).join(' ') + (c.note || '')); });
+  var h = '<div class="card taped"><div class="card-head"><h2>🔁 转介进度</h2><span class="sub">档案中标记「转介」的学生</span></div>';
+  if (!list.length) h += empty('暂无转介记录。可在个案标签里写「转介」后自动出现在这里。', '🔁');
+  else list.forEach(function (c) {
+    h += '<div class="list-row"><div class="lr-main"><div class="t">' + esc(displayName(c)) + ' <span class="tag purple">' + esc(c.tag || '转介') + '</span></div>' +
+      '<div class="s">' + esc((c.grade || '') + (c.cls || '')) + (c.note ? ' · ' + esc(prettyNote(c.note, 40)) : '') + '</div></div>' +
+      '<div class="lr-actions"><button class="btn sm" data-act="open-case" data-id="' + c.id + '">查看进度</button></div></div>';
+  });
+  return h + '</div>';
+}
+function viewAnalytics() {
+  var t = todayStr(), total = S.cases.length;
+  var counts = {};
+  CARE_LEVELS.forEach(function (lv) { counts[lv] = 0; });
+  S.cases.forEach(function (c) { var lv = c.careLevel || '一般关注'; counts[lv] = (counts[lv] || 0) + 1; });
+  var recCount = S.cases.reduce(function (n, c) { return n + (c.records || []).length; }, 0);
+  var due = S.cases.filter(function (c) { return c.status !== 'done' && c.due && c.due <= t; }).length;
+  var pct = function (n) { return total ? Math.round(n / total * 100) : 0; };
+  var stops = [], acc = 0;
+  var colors = ['#8FB39C', '#CBAE7E', '#C88F93', '#C89A7C'];
+  CARE_LEVELS.forEach(function (lv, i) {
+    var p = pct(counts[lv]); if (!p) return;
+    stops.push(colors[i] + ' ' + acc + '% ' + (acc + p) + '%'); acc += p;
+  });
+  var h = '<div class="grid cols-4" style="margin-bottom:18px">' +
+    '<div class="soft-card sage"><div class="sc-label">在校学生</div><div class="sc-num">' + total + ' <small>人</small></div><div class="sc-foot">全部档案</div><div class="sc-icon">👤</div></div>' +
+    '<div class="soft-card cream"><div class="sc-label">咨询记录</div><div class="sc-num">' + recCount + ' <small>条</small></div><div class="sc-foot">辅导记录累计</div><div class="sc-icon">📝</div></div>' +
+    '<div class="soft-card pink"><div class="sc-label">待跟进</div><div class="sc-num">' + due + ' <small>项</small></div><div class="sc-foot">已到期</div><div class="sc-icon">⏰</div></div>' +
+    '<div class="soft-card peach"><div class="sc-label">预约安排</div><div class="sc-num">' + S.appointments.length + ' <small>条</small></div><div class="sc-foot">累计预约</div><div class="sc-icon">📅</div></div></div>';
+  h += '<div class="grid cols-2">';
+  h += '<div class="card"><div class="card-head"><h2>🕘 学生关怀时间轴</h2><span class="sub">咨询 · 转介 · 协同沟通</span></div>';
+  var timeline = [];
+  S.cases.forEach(function (c) {
+    (c.records || []).forEach(function (r) { timeline.push({ at: toTs(r.at), text: displayName(c) + ' · ' + prettyNote(r.p1 || r.p2 || '辅导记录', 30), who: r.author || S.settings.teacher || '本人' }); });
+    (c.completions || []).forEach(function (d) { timeline.push({ at: toTs(d.at), text: displayName(c) + ' · 完成跟进：' + prettyNote(d.note || '已完成', 26), who: d.by || '本人' }); });
+  });
+  S.appointments.forEach(function (a) { timeline.push({ at: toTs(a.at), text: (a.studentName || '') + ' · ' + a.type + '预约', who: S.settings.teacher || '本人' }); });
+  timeline.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+  if (!timeline.length) h += empty('还没有可展示的关怀记录。', '🕘');
+  else timeline.slice(0, 12).forEach(function (x) {
+    h += '<div class="tl-item"><div class="tl-time">' + esc(fmtTime(x.at)) + ' · ' + esc(x.who) + '</div>' +
+      '<div class="tl-title">' + esc(x.text) + '</div></div>';
+  });
+  h += '</div>';
+  h += '<div class="card"><div class="card-head"><h2>📊 关怀等级分布</h2></div>' +
+    '<div class="row" style="gap:22px;align-items:center"><div class="donut" style="background:conic-gradient(' + (stops.join(',') || '#EFE8E2 0 100%') + ')">' +
+    '<div class="donut-in"><b>' + total + '</b><span>在校学生</span></div></div>' +
+    '<div class="legend-list" style="flex:1">' +
+    CARE_LEVELS.map(function (lv, i) {
+      return '<div><i style="background:' + colors[i] + '"></i><span style="flex:1">' + lv + '</span><b>' + (counts[lv] || 0) + ' 人</b></div>';
+    }).join('') + '</div></div></div>';
+  h += '</div>';
+  return h;
 }
 
 /* =========================================================
@@ -1231,6 +1643,22 @@ function askNotify() {
 /* =========================================================
    事件绑定
    ========================================================= */
+function quickAdd() {
+  var opts = [
+    ['add-case', '👤', '学生档案', '新增学生 / 个案'],
+    ['add-appoint', '📅', '预约安排', '登记一条预约'],
+    ['add-course', '📖', '课程', '添加一门课程'],
+    ['add-thought', '💭', '我的想法', '记一条想法'],
+    ['add-lib', '📚', '成长资料', '归档一份资料'],
+    ['add-crisis', '🚨', '危机留痕', '新建危机记录']
+  ];
+  var body = '<div class="quick-grid">' + opts.map(function (x) {
+    return '<button class="quick-item" data-act="' + x[0] + '"><span class="qi-ico">' + x[1] + '</span>' +
+      '<b>' + x[2] + '</b><small>' + x[3] + '</small></button>';
+  }).join('') + '</div>';
+  openModal('快捷新增', body, '<button class="btn" data-act="modal-cancel">取消</button>');
+}
+
 function bindStatic() {
   document.querySelectorAll('[data-view]').forEach(function (b) { on(b, 'click', function () { go(b.getAttribute('data-view')); }); });
   on($('brandBtn'), 'click', editBrand);
@@ -1243,15 +1671,7 @@ function bindStatic() {
     save(); render();
     toast(S.settings.maskNames ? '已隐藏名字，只显示姓氏' : '已显示完整姓名', 'ok');
   });
-  on($('quickAddBtn'), 'click', function () {
-    if (currentView === 'schedule') addCourse();
-    else if (currentView === 'cases') addCase();
-    else if (currentView === 'crisis') addCrisis();
-    else if (currentView === 'thoughts') addThought();
-    else if (currentView === 'library') addLib();
-    else if (currentView === 'mobile') { if (!S.settings.syncCode) newCode(); }
-    else go('cases');
-  });
+  on($('quickAddBtn'), 'click', quickAdd);
   on($('sidebarSyncBtn'), 'click', function () { doSync('sync'); });
 
   document.addEventListener('click', function (e) {
@@ -1283,6 +1703,9 @@ function bindStatic() {
         savePeriods(periodEditGrade, readPeriodModal()); closeModal(); break;
       case 'import-excel': $('courseExcelFile') && $('courseExcelFile').click(); break;
       case 'download-course-template': downloadCourseTemplate(); break;
+      case 'import-students': $('studentExcelFile') && $('studentExcelFile').click(); break;
+      case 'download-student-template': downloadStudentTemplate(); break;
+      case 'quick-add': quickAdd(); break;
       case 'modal-cancel': closeModal(); break;
       case 'modal-confirm': closeModal(); if (pendingConfirm) { var f = pendingConfirm; pendingConfirm = null; f(); } break;
       case 'case-toggle': caseToggle(id); break;
@@ -1290,6 +1713,11 @@ function bindStatic() {
       case 'add-course': addCourse(); break;
       case 'edit-course': editCourse(id); break;
       case 'del-course': delCourse(id); break;
+      case 'edit-case-quick': editCaseQuick(id); break;
+      case 'add-appoint': addAppoint(); break;
+      case 'edit-appoint': editAppoint(id); break;
+      case 'del-appoint': delAppoint(id); break;
+      case 'appoint-mode': appointMode = el.getAttribute('data-m'); render(); break;
       case 'edit-entry': editEntry(key); break;
       case 'entry-move': entryOp(key, 'move'); break;
       case 'entry-cancel': entryOp(key, 'cancel'); break;
@@ -1371,6 +1799,7 @@ function bindDynamic() {
   var sel = $('weekSelect'); if (sel) on(sel, 'change', function () { schedWeek = +sel.value; render(); });
   var bf = $('brandAvatarFile'); if (bf) on(bf, 'change', brandAvatarPicked);
   var cf = $('courseExcelFile'); if (cf) on(cf, 'change', importCoursesExcel);
+  var sf = $('studentExcelFile'); if (sf) on(sf, 'change', importStudentsExcel);
   var search = $('libSearch');
   if (search) on(search, 'input', function () {
     libQ = search.value; var pos = search.selectionStart; render();
@@ -1382,6 +1811,17 @@ function bindDynamic() {
     var ns = $('thoughtSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); }
   });
   var f = $('importFile'); if (f) on(f, 'change', importData);
+  var ss = $('studentSearch'); if (ss) on(ss, 'input', function () {
+    studentQ = ss.value; var pos = ss.selectionStart; render();
+    var ns = $('studentSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); }
+  });
+  var sc = $('studentCareSel'); if (sc) on(sc, 'change', function () { studentCare = sc.value; render(); });
+  var as = $('appointSearch'); if (as) on(as, 'input', function () {
+    appointQ = as.value; var pos = as.selectionStart; render();
+    var na = $('appointSearch'); if (na) { na.focus(); na.setSelectionRange(pos, pos); }
+  });
+  var at = $('appointTypeSel'); if (at) on(at, 'change', function () { appointType = at.value; render(); });
+  var ast = $('appointStatusSel'); if (ast) on(ast, 'change', function () { appointStatus = ast.value; render(); });
 }
 
 /* ---------- 课程表 Excel 导入 ---------- */
@@ -1638,6 +2078,87 @@ function delCourse(id) {
   confirmDo('删除课程', '确定删除「' + c.name + '」吗？该课程的所有排课与变更记录也会一并删除。', function () {
     S.courses = S.courses.filter(function (x) { return x.id !== id; });
     S.overrides = S.overrides.filter(function (o) { return o.courseId !== id; });
+    save(); render(); toast('已删除');
+  });
+}
+
+/* ---------- 学生档案 / 预约操作 ---------- */
+function caseQuickForm(c) {
+  var h = '<div class="field"><label>学生姓名（真实姓名）</label><input id="fRealName" value="' + esc(c.realName || '') + '" placeholder="如：陈思远"></div>';
+  h += '<div class="field-row"><div class="field"><label>年级</label><input id="fGrade" value="' + esc(c.grade || '') + '" placeholder="初一"></div>' +
+    '<div class="field"><label>班级</label><input id="fCls" value="' + esc(c.cls || '') + '" placeholder="(3)班"></div></div>';
+  h += '<div class="field"><label>监护人</label><input id="fGuardian" value="' + esc(c.guardian || '') + '" placeholder="如：父亲 陈先生"></div>';
+  h += '<div class="field-row"><div class="field"><label>关怀级别</label><select id="fCareLevel">' +
+    CARE_LEVELS.map(function (x) { return '<option' + (c.careLevel === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label>风险等级</label><select id="fRiskLevel">' +
+    RISK_LEVELS.map(function (x) { return '<option' + (c.riskLevel === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div></div>';
+  h += '<div class="field-row"><div class="field"><label>结案状态</label><select id="fClosed">' +
+    ['未结案', '已结案'].map(function (x) { return '<option' + (c.closed === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label>下次跟进</label><input id="fDue" type="date" value="' + esc(c.due || '') + '"></div></div>';
+  h += '<div class="field"><label>标签（逗号分隔）</label><input id="fSTags" value="' + esc((c.tags || []).join(', ')) + '" placeholder="如：转介, 单亲家庭"></div>';
+  h += '<div class="field"><label>基础情况</label><textarea id="fBase" placeholder="简要描述学生基础情况">' + esc(c.base || '') + '</textarea></div>';
+  h += '<div class="field"><label>心理评估</label><textarea id="fEvaluation">' + esc(c.evaluation || '') + '</textarea></div>';
+  return h;
+}
+function readCaseQuickForm(c) {
+  var get = function (id) { return $(id) ? $(id).value : ''; };
+  return {
+    realName: get('fRealName').trim(), grade: get('fGrade').trim(), cls: get('fCls').trim(),
+    guardian: get('fGuardian').trim(), careLevel: get('fCareLevel') || '一般关注',
+    riskLevel: get('fRiskLevel') || '低', closed: get('fClosed') || '未结案', due: get('fDue'),
+    tags: get('fSTags').split(/[,，]/).map(function (x) { return x.trim(); }).filter(Boolean),
+    base: get('fBase').trim(), evaluation: get('fEvaluation').trim()
+  };
+}
+function editCaseQuick(id) {
+  var c = S.cases.filter(function (x) { return x.id === id; })[0]; if (!c) return;
+  openModal('编辑学生档案 · ' + (c.code || ''), caseQuickForm(c), saveFoot(), true);
+  pendingConfirm = function () {
+    var d = readCaseQuickForm(c);
+    Object.keys(d).forEach(function (k) { c[k] = d[k]; });
+    if (!c.createdAt) c.createdAt = Date.now();
+    addLog('case', '更新学生档案 ' + (c.code || '') + ' ' + displayName(c));
+    save(); render(); toast('学生档案已保存', 'ok');
+  };
+}
+function appointForm(a) {
+  a = a || { studentName: '', at: '', type: '个体咨询', status: '待确认', note: '' };
+  var d = (a.at || '').slice(0, 10), tm = (a.at || '').slice(11, 16) || '09:00';
+  var h = '<div class="field"><label>学生 / 对象</label><input id="fApName" value="' + esc(a.studentName) + '" placeholder="如：陈思远"></div>';
+  h += '<div class="field-row"><div class="field"><label>日期</label><input id="fApDate" type="date" value="' + esc(d || todayStr()) + '"></div>' +
+    '<div class="field"><label>时间</label><input id="fApTime" type="time" value="' + esc(tm) + '"></div></div>';
+  h += '<div class="field-row"><div class="field"><label>预约类型</label><select id="fApType">' +
+    APPOINT_TYPES.map(function (x) { return '<option' + (a.type === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label>状态</label><select id="fApStatus">' +
+    APPOINT_STATUS.map(function (x) { return '<option' + (a.status === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div></div>';
+  h += '<div class="field"><label>备注</label><textarea id="fApNote">' + esc(a.note || '') + '</textarea></div>';
+  return h;
+}
+function readAppointForm() {
+  var g = function (id) { return $(id) ? $(id).value : ''; };
+  return { studentName: g('fApName').trim(), at: g('fApDate') + ' ' + g('fApTime'),
+    type: g('fApType'), status: g('fApStatus'), note: g('fApNote').trim() };
+}
+function addAppoint() {
+  openModal('新增预约', appointForm(), saveFoot());
+  pendingConfirm = function () {
+    var d = readAppointForm(); if (!d.studentName) { toast('请填写学生', 'warn'); return; }
+    d.id = uid(); d.code = nextCode(S.appointments, 'AP');
+    S.appointments.push(d); save(); render(); toast('预约已添加', 'ok');
+  };
+}
+function editAppoint(id) {
+  var a = S.appointments.filter(function (x) { return x.id === id; })[0]; if (!a) return;
+  openModal('编辑预约 · ' + (a.code || ''), appointForm(a), saveFoot());
+  pendingConfirm = function () {
+    var d = readAppointForm(); Object.keys(d).forEach(function (k) { a[k] = d[k]; });
+    save(); render(); toast('预约已保存', 'ok');
+  };
+}
+function delAppoint(id) {
+  var a = S.appointments.filter(function (x) { return x.id === id; })[0]; if (!a) return;
+  confirmDo('删除预约', '确定删除「' + (a.studentName || '') + ' ' + (a.at || '') + '」吗？', function () {
+    S.appointments = S.appointments.filter(function (x) { return x.id !== id; });
     save(); render(); toast('已删除');
   });
 }
