@@ -1,12 +1,12 @@
 {
   "name": "心理老师的工作台",
   "short_name": "心理老师工作台",
-  "description": "课程表、个案与记录、危机留痕、我的想法、成长资料库与手机伴侣，为心理老师打造的工作台。",
+  "description": "按班级区分的课程排期、学生档案、预约安排、个案与跟进、我的想法与成长资料库，为心理老师打造的工作台。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#FBF7F0",
-  "theme_color": "#7CA98A",
+  "background_color": "#FDFBF9",
+  "theme_color": "#C89A7C",
   "lang": "zh-CN",
   "icons": [
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
