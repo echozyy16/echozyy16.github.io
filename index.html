@@ -3,10 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#7CA98A">
+<meta name="theme-color" content="#C89A7C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>心理老师的工作台</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -22,18 +23,27 @@
       </div>
       <span class="brand-edit">✎</span>
     </button>
+    <div class="nav-label">工作区</div>
     <nav class="nav">
       <button class="nav-item active" data-view="dashboard"><span class="ico">🏠</span><span>今日总览</span></button>
-      <button class="nav-item" data-view="schedule"><span class="ico">📅</span><span>课程表</span></button>
-      <button class="nav-item" data-view="cases"><span class="ico">👤</span><span>个案与记录</span><span class="badge" id="navCaseBadge">0</span></button>
+      <button class="nav-item" data-view="students"><span class="ico">👤</span><span>学生档案</span></button>
+      <button class="nav-item" data-view="appointments"><span class="ico">📅</span><span>预约安排</span></button>
+      <button class="nav-item" data-view="records"><span class="ico">📝</span><span>咨询记录</span></button>
+      <button class="nav-item" data-view="keycare"><span class="ico">💗</span><span>重点关怀</span></button>
+      <button class="nav-item" data-view="followup"><span class="ico">⏰</span><span>跟进提醒</span><span class="badge" id="navFollowBadge">0</span></button>
+      <button class="nav-item" data-view="schedule"><span class="ico">🗓</span><span>课程排期</span></button>
+      <button class="nav-item" data-view="referral"><span class="ico">🔁</span><span>转介进度</span></button>
+      <button class="nav-item" data-view="analytics"><span class="ico">📊</span><span>数据看盘</span></button>
+      <button class="nav-item" data-view="cases"><span class="ico">🗂</span><span>个案看板</span></button>
       <button class="nav-item" data-view="crisis"><span class="ico">🚨</span><span>危机留痕</span><span class="badge" id="navCrisisBadge">0</span></button>
+      <button class="nav-item" data-view="library"><span class="ico">📚</span><span>资源库</span></button>
       <button class="nav-item" data-view="thoughts"><span class="ico">💭</span><span>我的想法</span></button>
-      <button class="nav-item" data-view="library"><span class="ico">📚</span><span>成长资料库</span></button>
       <div class="nav-sep"></div>
       <button class="nav-item" data-view="mobile"><span class="ico">📱</span><span>手机伴侣</span></button>
-      <button class="nav-item" data-view="settings"><span class="ico">⚙️</span><span>设置</span></button>
+      <button class="nav-item" data-view="settings"><span class="ico">⚙️</span><span>权限设置</span></button>
     </nav>
     <div class="sidebar-foot">
+      <div class="privacy-note"><b>🔒 私密有用空间</b><br>全部数据手动录入，仅存本机。敏感信息支持快捷隐藏，操作全程留痕。</div>
       <div class="sync-state" id="syncState"><span class="dot"></span><span class="sync-label">仅本机</span></div>
       <button class="mini-btn" id="sidebarSyncBtn" title="立即同步">↻ 同步</button>
     </div>
@@ -57,9 +67,9 @@
 
   <nav class="bottom-nav">
     <button class="bn-item active" data-view="dashboard"><span>🏠</span><small>总览</small></button>
-    <button class="bn-item" data-view="schedule"><span>📅</span><small>课程</small></button>
-    <button class="bn-item" data-view="cases"><span>👤</span><small>个案</small></button>
-    <button class="bn-item" data-view="thoughts"><span>💭</span><small>想法</small></button>
+    <button class="bn-item" data-view="students"><span>👤</span><small>档案</small></button>
+    <button class="bn-item" data-view="appointments"><span>📅</span><small>预约</small></button>
+    <button class="bn-item" data-view="schedule"><span>🗓</span><small>课程</small></button>
     <button class="bn-item" data-view="mobile"><span>📱</span><small>手机</small></button>
   </nav>
 </div>
