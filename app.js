@@ -12,12 +12,60 @@ var FIRED_KEY = 'psy_fired_v2';
 var API_BASE = 'https://textdb.online';
 var CATEGORIES = ['理论', '技术', '督导', '反思'];
 var WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-var PERIODS = [
-  { n: '第1节', t: '08:00' }, { n: '第2节', t: '08:55' },
-  { n: '第3节', t: '10:00' }, { n: '第4节', t: '10:55' },
-  { n: '第5节', t: '14:00' }, { n: '第6节', t: '14:55' },
-  { n: '第7节', t: '15:50' }, { n: '第8节', t: '16:45' }
-];
+/* 节次时间：初一、初二各自一套，可在界面里自由修改 */
+function defaultPeriods() {
+  var base = [
+    { n: '第一节', start: '08:00', end: '08:40', kind: 'class' },
+    { n: '大课间', start: '08:40', end: '09:00', kind: 'break' },
+    { n: '第二节', start: '09:00', end: '09:40', kind: 'class' },
+    { n: '第三节', start: '09:50', end: '10:30', kind: 'class' },
+    { n: '第四节', start: '10:45', end: '11:25', kind: 'class' },
+    { n: '第五节', start: '11:35', end: '12:15', kind: 'class' },
+    { n: '第六节', start: '14:10', end: '14:50', kind: 'class' },
+    { n: '第七节', start: '15:00', end: '15:40', kind: 'class' },
+    { n: '眼保健操', start: '15:40', end: '15:55', kind: 'break' },
+    { n: '第八节', start: '15:55', end: '16:35', kind: 'class' },
+    { n: '基础托管', start: '16:50', end: '17:30', kind: 'class' },
+    { n: '素质托管', start: '17:35', end: '18:20', kind: 'class' }
+  ];
+  return { '初一': JSON.parse(JSON.stringify(base)), '初二': JSON.parse(JSON.stringify(base)) };
+}
+function getPeriods(grade) {
+  var p = S && S.settings && S.settings.periods;
+  if (!p || typeof p !== 'object') p = defaultPeriods();
+  return p[grade] || p['初一'] || [];
+}
+function normalizePeriods() {
+  if (!S.settings.periods || typeof S.settings.periods !== 'object') S.settings.periods = defaultPeriods();
+  ['初一', '初二'].forEach(function (g) {
+    var list = S.settings.periods[g];
+    if (!Array.isArray(list) || !list.length) {
+      S.settings.periods[g] = JSON.parse(JSON.stringify(defaultPeriods()[g]));
+      return;
+    }
+    list.forEach(function (p) {
+      if (!p.start) p.start = p.t || '08:00';
+      if (!p.end) p.end = p.t || '08:40';
+      if (!p.kind) p.kind = 'class';
+      delete p.t;
+    });
+  });
+}
+/* 按课程开始时间找到所属节次：先精确匹配开始点，再看区间，最后就近匹配 */
+function periodOf(grade, time, list) {
+  var ps = list || getPeriods(grade), t = timeToMin(time);
+  if (!ps || !ps.length) return null;
+  for (var i = 0; i < ps.length; i++) if (timeToMin(ps[i].start) === t) return ps[i];
+  var inside = ps.filter(function (p) { return t >= timeToMin(p.start) && t < timeToMin(p.end); });
+  if (inside.length) return inside.filter(function (p) { return p.kind !== 'break'; })[0] || inside[0];
+  var best = null, bd = Infinity;
+  ps.forEach(function (p) {
+    if (p.kind === 'break') return;
+    var d = Math.abs(timeToMin(p.start) - t);
+    if (d < bd) { bd = d; best = p; }
+  });
+  return bd <= 25 ? best : null;
+}
 var CRISIS_LEVELS = [
   { key: 'l1', name: '一级 · 发现与初评' },
   { key: 'l2', name: '二级 · 上报与协同' },
@@ -95,6 +143,7 @@ function defaultState() {
       teacher: '', termStart: dateStr(monday), weeks: 18,
       reminderMin: 10, sound: true, vibrate: true, maskNames: false,
       brandName: '心理老师的工作台', brandSignature: '装在自己电脑里的心理工作台', brandAvatar: '', brandMigrated: true,
+      periods: defaultPeriods(),
       syncCode: '', deviceId: uid()
     },
     courses: [], overrides: [], cases: [], crisis: [],
@@ -112,6 +161,7 @@ function load() {
   var migrateOldBrand = !!(S.settings.brandName === '心屿' && !S.settings.brandMigrated);
   for (var k in d.settings) if (S.settings[k] === undefined) S.settings[k] = d.settings[k];
   if (migrateOldBrand) { S.settings.brandName = '心理老师的工作台'; S.settings.brandMigrated = true; }
+  normalizePeriods();
   ['courses', 'overrides', 'cases', 'crisis', 'library', 'thoughts', 'logs'].forEach(function (k) {
     if (!Array.isArray(S[k])) S[k] = [];
   });
@@ -162,7 +212,7 @@ function buildSchedule() {
       var date = addDays(mon, c.day - 1), ov = getOverride(c.id, date);
       var item = {
         key: c.id + '@' + date, courseId: c.id, week: w, date: date, origDate: date, origTime: c.time,
-        name: c.name, grade: c.grade, time: c.time, location: c.location || '', status: 'normal', ov: ov
+        name: c.name, grade: c.grade, time: c.time, end: c.end || '', location: c.location || '', status: 'normal', ov: ov
       };
       if (ov) { item.status = ov.type; if (ov.type === 'move') { item.date = ov.toDate; item.time = ov.toTime || c.time; } }
       out.push(item);
@@ -399,7 +449,8 @@ function viewSchedule() {
   h += '<button class="pill ' + (schedMode === 'week' ? 'active' : '') + '" data-act="sched-mode" data-mode="week">周视图</button>';
   h += '<button class="pill ' + (schedMode === 'list' ? 'active' : '') + '" data-act="sched-mode" data-mode="list">18周列表</button>';
   h += '<span class="term-badge">第1周 ' + esc(S.settings.termStart) + ' 起</span>' +
-    '<button class="btn sm" data-act="edit-term">📅 新学期设置</button>';
+    '<button class="btn sm" data-act="edit-term">📅 新学期设置</button>' +
+    '<button class="btn sm" data-act="edit-periods">🕐 节次时间</button>';
   h += '<select id="weekSelect">';
   for (var w = 1; w <= weeks; w++) {
     h += '<option value="' + w + '"' + (w === selectedWeek ? ' selected' : '') + '>第' + w + '周 ' + (w % 2 ? '(单周·初一)' : '(双周·初二)') + '</option>';
@@ -416,26 +467,54 @@ function viewSchedule() {
     '<span class="muted">点击课程卡片可改期 / 取消</span></div></div>' + logCard();
   return h;
 }
+function weekGrade(week) { return week % 2 ? '初一' : '初二'; }
+function periodRowIndex(periods, p) {
+  if (!p) return -1;
+  for (var i = 0; i < periods.length; i++) {
+    if (periods[i].n === p.n || periods[i].start === p.start) return i;
+  }
+  return -1;
+}
+function courseChip(x) {
+  var h = '<div class="wg-course ' + esc(x.grade) + ' ' + (x.status === 'cancelled' ? 'cancelled' : '') + ' ' + (x.status === 'moved' ? 'moved' : '') +
+    '" data-act="edit-entry" data-key="' + esc(x.key) + '" title="点击改期/取消">';
+  h += '<div class="cname">' + esc(x.name) + '</div><div class="cmeta">' + esc(x.time) + (x.location ? ' · ' + esc(x.location) : '') + '</div>';
+  if (x.status === 'moved') h += '<div class="cmeta" style="color:#A97249">↷ 改至 ' + esc(x.date) + ' ' + esc(x.time) + '</div>';
+  if (x.status === 'cancelled') h += '<div class="cmeta">⊘ 已取消</div>';
+  return h + '</div>';
+}
 function weekGrid(week) {
   var mon = weekMonday(week), items = buildSchedule().filter(function (x) { return x.week === week; });
+  var grade = weekGrade(week), periods = getPeriods(grade);
+  // 把每节课按「它自己年级」的节次时间归位，再映射到本周显示的节次行
+  var rowItems = periods.map(function () { return []; }), other = [];
+  items.forEach(function (x) {
+    var own = periodOf(x.grade, x.time), ri = periodRowIndex(periods, own);
+    if (ri >= 0) rowItems[ri].push(x); else other.push(x);
+  });
   var h = '<div class="week-grid"><div class="wg-cell wg-head">节次</div>';
   for (var d = 1; d <= 5; d++) h += '<div class="wg-cell wg-head">' + WEEKDAYS[d] + '<br><span class="muted tiny" style="font-weight:400">' + addDays(mon, d - 1).slice(5) + '</span></div>';
-  PERIODS.forEach(function (p) {
-    h += '<div class="wg-cell wg-period">' + p.n + '<br>' + p.t + '</div>';
+  periods.forEach(function (p, i) {
+    if (p.kind === 'break') {
+      h += '<div class="wg-break"><span>' + esc(p.n) + '</span><span class="muted tiny">' + esc(p.start) + '–' + esc(p.end) + '</span></div>';
+      return;
+    }
+    h += '<div class="wg-cell wg-period">' + esc(p.n) + '<br><span class="muted tiny">' + esc(p.start) + '–' + esc(p.end) + '</span></div>';
     for (var d = 1; d <= 5; d++) {
-      var dayItems = items.filter(function (x) { return parseDate(x.origDate).getDay() === d; });
+      var dayItems = rowItems[i].filter(function (x) { return parseDate(x.origDate).getDay() === d; });
       h += '<div class="wg-cell wg-slot" data-act="add-slot">';
-      dayItems.forEach(function (x) {
-        h += '<div class="wg-course ' + esc(x.grade) + ' ' + (x.status === 'cancelled' ? 'cancelled' : '') + ' ' + (x.status === 'moved' ? 'moved' : '') +
-          '" data-act="edit-entry" data-key="' + esc(x.key) + '" title="点击改期/取消">';
-        h += '<div class="cname">' + esc(x.name) + '</div><div class="cmeta">' + esc(x.time) + (x.location ? ' · ' + esc(x.location) : '') + '</div>';
-        if (x.status === 'moved') h += '<div class="cmeta" style="color:#A97249">↷ 改至 ' + esc(x.date) + ' ' + esc(x.time) + '</div>';
-        if (x.status === 'cancelled') h += '<div class="cmeta">⊘ 已取消</div>';
-        h += '</div>';
-      });
+      dayItems.forEach(function (x) { h += courseChip(x); });
       h += '</div>';
     }
   });
+  if (other.length) {
+    h += '<div class="wg-cell wg-period">其他时间<br><span class="muted tiny">未匹配节次</span></div>';
+    for (var d2 = 1; d2 <= 5; d2++) {
+      h += '<div class="wg-cell wg-slot">';
+      other.filter(function (x) { return parseDate(x.origDate).getDay() === d2; }).forEach(function (x) { h += courseChip(x); });
+      h += '</div>';
+    }
+  }
   return h + '</div>';
 }
 function weekList() {
@@ -450,7 +529,7 @@ function weekList() {
       '<div class="lr-main"><div class="t">' + esc(x.name) + ' <span class="tag ' + (x.grade === '初一' ? 'green' : 'caramel') + '">' + esc(x.grade) + '</span>' +
       (x.status === 'moved' ? ' <span class="tag caramel">改至 ' + esc(x.date) + ' ' + esc(x.time) + '</span>' : '') +
       (x.status === 'cancelled' ? ' <span class="tag rose">已取消</span>' : '') + '</div>' +
-      '<div class="s">' + esc(x.time) + (x.location ? ' · ' + esc(x.location) : '') + '</div></div>' +
+      '<div class="s">' + esc(x.time) + (x.end ? '–' + esc(x.end) : '') + (x.location ? ' · ' + esc(x.location) : '') + '</div></div>' +
       '<div class="lr-actions"><button class="btn sm" data-act="edit-entry" data-key="' + esc(x.key) + '">' +
       (x.status === 'normal' ? '改期/取消' : '恢复/编辑') + '</button></div></div>';
   });
@@ -739,6 +818,7 @@ function viewSettings() {
     '<button class="btn sm" data-act="edit-term">📅 新学期设置</button></div></div>';
   h += '<div class="card"><div class="card-head"><h2>📅 课程表</h2><div class="row">' +
     '<button class="btn sm" data-act="add-course">＋ 添加课程</button>' +
+    '<button class="btn sm" data-act="edit-periods">🕐 节次时间</button>' +
     '<button class="btn sm" data-act="import-excel">📥 导入 Excel</button>' +
     '<button class="btn sm" data-act="download-course-template">下载模板</button></div></div>';
   h += '<input type="file" id="courseExcelFile" accept=".xlsx,.xls,.csv" style="display:none">';
@@ -746,7 +826,7 @@ function viewSettings() {
   S.courses.forEach(function (c) {
     h += '<div class="list-row"><div class="lr-main"><div class="t">' + esc(c.name) + ' <span class="tag ' + (c.grade === '初一' ? 'green' : 'caramel') + '">' + esc(c.grade) + '</span></div>' +
       '<div class="s">' + (c.weekType === 'odd' ? '单周' : c.weekType === 'even' ? '双周' : '每周') + ' · ' + WEEKDAYS[c.day] + ' ' + esc(c.time) +
-      (c.location ? ' · ' + esc(c.location) : '') + '</div></div><div class="lr-actions">' +
+      (c.end ? '–' + esc(c.end) : '') + (c.location ? ' · ' + esc(c.location) : '') + '</div></div><div class="lr-actions">' +
       '<button class="btn sm" data-act="edit-course" data-id="' + c.id + '">编辑</button>' +
       '<button class="btn sm danger" data-act="del-course" data-id="' + c.id + '">删除</button></div></div>';
   });
@@ -788,23 +868,48 @@ function saveFoot(label) {
   return '<button class="btn" data-act="modal-cancel">取消</button><button class="primary-btn" data-act="modal-confirm">' + (label || '保存') + '</button>';
 }
 function courseForm(c) {
-  c = c || { name: '', grade: '初一', weekType: 'odd', day: 1, time: '08:00', location: '' };
+  c = c || { name: '', grade: '初一', weekType: 'odd', day: 1, time: '08:00', end: '', location: '' };
+  var grade = c.grade || '初一';
   var h = '<div class="field"><label>课程名称</label><input id="fName" value="' + esc(c.name) + '" placeholder="如：心理活动课"></div>';
   h += '<div class="field-row"><div class="field"><label>年级</label><select id="fGrade">' +
-    ['初一', '初二'].map(function (g) { return '<option' + (c.grade === g ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></div>' +
+    ['初一', '初二'].map(function (g) { return '<option' + (grade === g ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></div>' +
     '<div class="field"><label>重复规则</label><select id="fWeekType">' +
     '<option value="odd"' + (c.weekType === 'odd' ? ' selected' : '') + '>单周重复（初一）</option>' +
     '<option value="even"' + (c.weekType === 'even' ? ' selected' : '') + '>双周重复（初二）</option>' +
     '<option value="all"' + (c.weekType === 'all' ? ' selected' : '') + '>每周重复</option></select></div></div>';
+  var ps = getPeriods(grade), matched = periodOf(grade, c.time, ps);
   h += '<div class="field-row"><div class="field"><label>星期</label><select id="fDay">' +
     [1, 2, 3, 4, 5].map(function (d) { return '<option value="' + d + '"' + (+c.day === d ? ' selected' : '') + '>' + WEEKDAYS[d] + '</option>'; }).join('') + '</select></div>' +
-    '<div class="field"><label>开始时间</label><input id="fTime" type="time" value="' + esc(c.time) + '"></div></div>';
+    '<div class="field"><label>节次（选课后自动填时间）</label><select id="fPeriod"><option value="">自定义时间</option>' +
+    ps.map(function (p) {
+      var sel = (matched && matched.n === p.n) ? ' selected' : '';
+      return '<option value="' + esc(p.n) + '"' + sel + '>' + esc(p.n) + ' ' + esc(p.start) + '–' + esc(p.end) + '</option>';
+    }).join('') + '</select></div></div>';
+  h += '<div class="field-row"><div class="field"><label>开始时间</label><input id="fTime" type="time" value="' + esc(c.time) + '"></div>' +
+    '<div class="field"><label>结束时间（可选）</label><input id="fEnd" type="time" value="' + esc(c.end || '') + '"></div></div>';
   h += '<div class="field"><label>地点（可选）</label><input id="fLocation" value="' + esc(c.location) + '" placeholder="如：心理辅导室"></div>';
   return h;
 }
+function bindCourseForm() {
+  var gp = $('fGrade'), pp = $('fPeriod');
+  if (gp) on(gp, 'change', function () {
+    var ps = getPeriods(gp.value), sel = pp;
+    if (!sel) return;
+    sel.innerHTML = '<option value="">自定义时间</option>' + ps.map(function (p) {
+      return '<option value="' + esc(p.n) + '">' + esc(p.n) + ' ' + esc(p.start) + '–' + esc(p.end) + '</option>';
+    }).join('');
+  });
+  if (pp) on(pp, 'change', function () {
+    var p = getPeriods($('fGrade').value).filter(function (x) { return x.n === pp.value; })[0];
+    if (!p) return;
+    if ($('fTime')) $('fTime').value = p.start;
+    if ($('fEnd')) $('fEnd').value = p.end;
+  });
+}
 function readCourseForm() {
   return { name: $('fName').value.trim(), grade: $('fGrade').value, weekType: $('fWeekType').value,
-    day: +$('fDay').value, time: $('fTime').value || '08:00', location: $('fLocation').value.trim() };
+    day: +$('fDay').value, time: $('fTime').value || '08:00', end: ($('fEnd') && $('fEnd').value) || '',
+    location: $('fLocation').value.trim() };
 }
 function caseForm(c) {
   c = c || { realName: '', alias: '', followType: 'short', grade: '', cls: '', tag: '待跟进', due: '', note: '' };
@@ -1001,6 +1106,7 @@ function adoptState(obj) {
   var migrateOldBrand = !!(S.settings.brandName === '心屿' && !S.settings.brandMigrated);
   for (var k in d.settings) if (S.settings[k] === undefined) S.settings[k] = d.settings[k];
   if (migrateOldBrand) { S.settings.brandName = '心理老师的工作台'; S.settings.brandMigrated = true; }
+  normalizePeriods();
   ['courses', 'overrides', 'cases', 'crisis', 'library', 'thoughts', 'logs'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
   if (S.settings.maskNames === undefined) S.settings.maskNames = false;
   S.cases.forEach(function (c) {
@@ -1158,6 +1264,23 @@ function bindStatic() {
       case 'reset-brand': resetBrand(); break;
       case 'go-current-week': schedWeek = null; render(); break;
       case 'edit-term': editTerm(); break;
+      case 'edit-periods': editPeriods(); break;
+      case 'period-tab':
+        S.settings.periods[periodEditGrade] = readPeriodModal();
+        periodEditGrade = el.getAttribute('data-g'); renderPeriodModal(); break;
+      case 'period-add':
+        S.settings.periods[periodEditGrade] = readPeriodModal();
+        getPeriods(periodEditGrade).push({ n: '新节次', start: '08:00', end: '08:40', kind: 'class' });
+        renderPeriodModal(); break;
+      case 'period-del':
+        S.settings.periods[periodEditGrade] = readPeriodModal();
+        S.settings.periods[periodEditGrade].splice(+el.getAttribute('data-i'), 1);
+        renderPeriodModal(); break;
+      case 'period-reset':
+        S.settings.periods[periodEditGrade] = defaultPeriods()[periodEditGrade];
+        renderPeriodModal(); break;
+      case 'period-save':
+        savePeriods(periodEditGrade, readPeriodModal()); closeModal(); break;
       case 'import-excel': $('courseExcelFile') && $('courseExcelFile').click(); break;
       case 'download-course-template': downloadCourseTemplate(); break;
       case 'modal-cancel': closeModal(); break;
@@ -1331,7 +1454,8 @@ function rowsToCourses(rows) {
     grade: ['年级', 'grade'],
     weekType: ['重复规则', '单双周', '周次', '规则', '重复', 'weektype'],
     day: ['星期', '周几', '上课日', 'day'],
-    time: ['上课时间', '时间', 'time'],
+    time: ['开始时间', '上课时间', '时间', 'time'],
+    end: ['结束时间', '下课时间', 'end'],
     location: ['地点', '教室', '位置', 'location']
   };
   var headers = rows[0].map(norm);
@@ -1340,7 +1464,7 @@ function rowsToCourses(rows) {
   var hasHeader = headers.some(function (h) {
     return allAlias.some(function (a) { return h.indexOf(a) >= 0; });
   });
-  var idx = { name: 0, grade: 1, weekType: 2, day: 3, time: 4, location: 5 };
+  var idx = { name: 0, grade: 1, weekType: 2, day: 3, time: 4, end: -1, location: 5 };
   if (hasHeader) {
     Object.keys(defs).forEach(function (k) {
       idx[k] = -1;
@@ -1360,16 +1484,17 @@ function rowsToCourses(rows) {
       weekType: cellWeekType(get(r, idx.weekType), grade),
       day: cellDay(get(r, idx.day)),
       time: cellTime(get(r, idx.time)),
+      end: idx.end >= 0 ? cellTime(get(r, idx.end)) : '',
       location: get(r, idx.location)
     });
   }
   return out;
 }
 function downloadCourseTemplate() {
-  var csv = '\ufeff课程名称,年级,重复规则,星期,时间,地点\n' +
-    '心理活动课,初一,单周,周一,08:00,心理辅导室\n' +
-    '心理班会,初二,双周,周三,10:00,教室\n' +
-    '团体辅导,初一,每周,周五,14:00,团体活动室\n';
+  var csv = '\ufeff课程名称,年级,重复规则,星期,开始时间,结束时间,地点\n' +
+    '心理活动课,初一,单周,周一,08:00,08:40,心理辅导室\n' +
+    '心理班会,初二,双周,周三,09:00,09:40,教室\n' +
+    '团体辅导,初一,每周,周五,14:10,14:50,团体活动室\n';
   downloadFile('课程表导入模板.csv', csv, 'text/csv;charset=utf-8');
   toast('模板已下载，填好后直接导入即可', 'ok');
 }
@@ -1418,6 +1543,55 @@ function importCoursesExcel(e) {
   e.target.value = '';
 }
 
+/* ---------- 节次时间设置（初一 / 初二各一套） ---------- */
+var periodEditGrade = '初一';
+function editPeriods() {
+  periodEditGrade = '初一';
+  renderPeriodModal();
+}
+function renderPeriodModal() {
+  var list = getPeriods(periodEditGrade);
+  var h = '<div class="notice" style="margin-bottom:14px"><span class="ni">🕐</span><div>初一、初二可以各用一套时间。课程会按<b>开始时间</b>自动落到对应节次；「大课间 / 眼保健操」这类非上课时段整行显示，不排课。</div></div>';
+  h += '<div class="tabs" style="margin-bottom:12px">';
+  ['初一', '初二'].forEach(function (g) {
+    h += '<button class="tab ' + (periodEditGrade === g ? 'active' : '') + '" data-act="period-tab" data-g="' + g + '">' + g + ' · ' + getPeriods(g).length + ' 节</button>';
+  });
+  h += '</div>';
+  h += '<div class="period-edit-head"><span>节次名称</span><span>开始</span><span>结束</span><span>类型</span><span></span></div>';
+  list.forEach(function (p, i) {
+    h += '<div class="period-edit-row" data-i="' + i + '">' +
+      '<input class="pe-n" value="' + esc(p.n) + '" placeholder="如：第一节">' +
+      '<input class="pe-s" type="time" value="' + esc(p.start) + '">' +
+      '<input class="pe-e" type="time" value="' + esc(p.end) + '">' +
+      '<select class="pe-k"><option value="class"' + (p.kind !== 'break' ? ' selected' : '') + '>上课</option><option value="break"' + (p.kind === 'break' ? ' selected' : '') + '>课间/活动</option></select>' +
+      '<button class="btn sm danger" data-act="period-del" data-i="' + i + '" title="删除这一节">×</button></div>';
+  });
+  h += '<div class="row" style="margin-top:12px"><button class="btn sm" data-act="period-add">＋ 添加一节</button>' +
+    '<button class="btn sm ghost" data-act="period-reset">恢复本年级默认</button></div>';
+  var foot = '<button class="btn" data-act="modal-cancel">取消</button><button class="primary-btn" data-act="period-save">保存</button>';
+  openModal('节次时间设置 · ' + periodEditGrade, h, foot, true);
+}
+function readPeriodModal() {
+  var list = getPeriods(periodEditGrade), next = [];
+  document.querySelectorAll('.period-edit-row').forEach(function (row) {
+    var i = +row.getAttribute('data-i'), p = list[i] || {};
+    next.push({
+      n: (row.querySelector('.pe-n').value || '').trim() || ('第' + (i + 1) + '节'),
+      start: row.querySelector('.pe-s').value || '08:00',
+      end: row.querySelector('.pe-e').value || '08:40',
+      kind: row.querySelector('.pe-k').value === 'break' ? 'break' : 'class'
+    });
+  });
+  return next;
+}
+function savePeriods(grade, list) {
+  list.sort(function (a, b) { return a.start.localeCompare(b.start); });
+  S.settings.periods[grade] = list;
+  addLog('settings', '设置' + grade + '节次时间，共 ' + list.length + ' 节');
+  save(); render();
+  toast(grade + '节次时间已保存，课程表已按新时间归位', 'ok');
+}
+
 /* ---------- 学期设置 ---------- */
 function editTerm() {
   var h = '<div class="notice" style="margin-bottom:15px"><span class="ni">📅</span><div>每个新学期重新设置一次即可。选第一周的<b>任意一天</b>，系统会自动对齐到那一周的周一，并按今天重新显示当前是第几周。课程表会按新的起始日整体重算。</div></div>';
@@ -1441,6 +1615,7 @@ function editTerm() {
 /* ---------- 课程操作 ---------- */
 function addCourse() {
   openModal('添加固定课程', courseForm(), saveFoot('保存并排满 ' + S.settings.weeks + ' 周'));
+  bindCourseForm();
   pendingConfirm = function () {
     var d = readCourseForm(); if (!d.name) { toast('请填写课程名称', 'warn'); return; }
     d.id = uid(); S.courses.push(d); save(); render();
@@ -1450,6 +1625,7 @@ function addCourse() {
 function editCourse(id) {
   var c = S.courses.filter(function (x) { return x.id === id; })[0]; if (!c) return;
   openModal('编辑课程', courseForm(c), saveFoot());
+  bindCourseForm();
   pendingConfirm = function () {
     var d = readCourseForm(), changed = false;
     Object.keys(d).forEach(function (k) { if (c[k] !== d[k]) { c[k] = d[k]; changed = true; } });
