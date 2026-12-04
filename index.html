@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#7CA98A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>心理老师的工作台</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+
+  <aside class="sidebar" id="sidebar">
+    <button class="brand" id="brandBtn" title="点击编辑头像、名称和签名">
+      <div class="brand-logo" id="brandLogo">心</div>
+      <div class="brand-text">
+        <strong id="brandName">心理老师的工作台</strong>
+        <span id="brandSignature">装在自己电脑里的心理工作台</span>
+      </div>
+      <span class="brand-edit">✎</span>
+    </button>
+    <nav class="nav">
+      <button class="nav-item active" data-view="dashboard"><span class="ico">🏠</span><span>今日总览</span></button>
+      <button class="nav-item" data-view="schedule"><span class="ico">📅</span><span>课程表</span></button>
+      <button class="nav-item" data-view="cases"><span class="ico">👤</span><span>个案与记录</span><span class="badge" id="navCaseBadge">0</span></button>
+      <button class="nav-item" data-view="crisis"><span class="ico">🚨</span><span>危机留痕</span><span class="badge" id="navCrisisBadge">0</span></button>
+      <button class="nav-item" data-view="thoughts"><span class="ico">💭</span><span>我的想法</span></button>
+      <button class="nav-item" data-view="library"><span class="ico">📚</span><span>成长资料库</span></button>
+      <div class="nav-sep"></div>
+      <button class="nav-item" data-view="mobile"><span class="ico">📱</span><span>手机伴侣</span></button>
+      <button class="nav-item" data-view="settings"><span class="ico">⚙️</span><span>设置</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="sync-state" id="syncState"><span class="dot"></span><span class="sync-label">仅本机</span></div>
+      <button class="mini-btn" id="sidebarSyncBtn" title="立即同步">↻ 同步</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="menu-btn" id="menuBtn">☰</button>
+      <div class="topbar-title">
+        <h1 id="viewTitle">今日总览</h1>
+        <p id="viewSubtitle">今天是 …</p>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="privacyBtn" title="姓名隐私：点击切换">👁️</button>
+        <button class="icon-btn" id="bellBtn" title="开启提醒">🔔</button>
+        <button class="primary-btn" id="quickAddBtn">＋ 新增</button>
+      </div>
+    </header>
+    <div class="content" id="content"></div>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="bn-item active" data-view="dashboard"><span>🏠</span><small>总览</small></button>
+    <button class="bn-item" data-view="schedule"><span>📅</span><small>课程</small></button>
+    <button class="bn-item" data-view="cases"><span>👤</span><small>个案</small></button>
+    <button class="bn-item" data-view="thoughts"><span>💭</span><small>想法</small></button>
+    <button class="bn-item" data-view="mobile"><span>📱</span><small>手机</small></button>
+  </nav>
+</div>
+
+<div class="modal-mask" id="modalMask">
+  <div class="modal" id="modal">
+    <div class="modal-head"><h3 id="modalTitle">标题</h3><button class="modal-close" id="modalClose">×</button></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+<script src="vendor/xlsx.full.min.js" onerror="window.__xlsxMissing=true"></script>
+<script>
+if (typeof XLSX === 'undefined') {
+  document.write('<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"><\/script>');
+}
+</script>
+<script src="app.js"></script>
+</body>
+</html>
